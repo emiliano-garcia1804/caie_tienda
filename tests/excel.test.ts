@@ -88,11 +88,19 @@ it("exporta XLSX legible, columnas exactas, Status, decimales y movimientos", as
         operator_id: "o",
         created_at: "2026-10-09T18:00:00Z",
         state: "confirmed",
+        total: "0.5",
+        discount: "0.125",
         items: [
           {
             product_name: "Producto sintético",
             quantity: 2,
             unit_price: "0.125",
+            subtotal: "0.25",
+          },
+          {
+            product_name: "Otro producto",
+            quantity: 1,
+            unit_price: "0.25",
             subtotal: "0.25",
           },
         ],
@@ -125,6 +133,11 @@ it("exporta XLSX legible, columnas exactas, Status, decimales y movimientos", as
   expect(w.getWorksheet("Movimientos")!.getCell("I2").value).toBe(
     "Operador sintético",
   );
+  const movements = w.getWorksheet("Movimientos")!;
+  expect(movements.getCell("K2").value).toBe(0.125);
+  expect(movements.getCell("L2").value).toBe(0.375);
+  expect(movements.getCell("K3").value).toBeNull();
+  expect(movements.getCell("L3").value).toBeNull();
 });
 
 it("exporta inventario negativo como número y lo resalta", async () => {
