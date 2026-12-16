@@ -650,11 +650,14 @@ try {
     assert.equal(r.filter((x) => x.status === "fulfilled").length, 2);
     assert.equal((await balances())[1], -1);
   });
-  await test("B: dos operadores compiten por últimas horas", async () => {
+  await test("B: dos compras concurrentes cobran las horas disponibles una sola vez", async () => {
     await seed({ balance: "2" });
-    const r = await Promise.allSettled([buy(operators[0]), buy(operators[1])]);
-    assert.equal(r.filter((x) => x.status === "fulfilled").length, 1);
-    assert.deepEqual(await balances(), ["0.000", 19, 1]);
+    const receipts = await Promise.all([buy(operators[0]), buy(operators[1])]);
+    assert.deepEqual(receipts.map((receipt) => receipt.discount).sort(), [
+      "0.000",
+      "2.000",
+    ]);
+    assert.deepEqual(await balances(), ["0.000", 18, 2]);
   });
   await test("C: cinco operadores simultáneos sin actualizaciones perdidas", async () => {
     await seed();
