@@ -198,24 +198,27 @@ async function setup(
             (t: number, i: any) => t + Number(i.subtotal),
             0,
           );
-          data.participants[0].balance = String(
-            Number(data.participants[0].balance) - total,
-          );
-          data.participants[0].purchased = true;
+          const buyer = data.participants.find(
+            (p) => p.id === body.p_participant,
+          )!;
+          const charged = Math.min(Number(buyer.balance), total);
+          buyer.balance = String(Number(buyer.balance) - charged);
+          buyer.purchased = true;
           for (const i of items)
             data.products.find((p) => p.id === i.product_id)!.stock! -=
               i.quantity;
           purchase = {
             id: "purchase-test",
             idempotency_key: body.p_key,
-            participant_id: person,
-            participant_name: data.participants[0].name,
-            participant_group: "Pequeños",
+            participant_id: buyer.id,
+            participant_name: buyer.name,
+            participant_group: buyer.group_name,
             event_id: event,
             operator_id: user,
             created_at: "2026-10-09T18:00:00Z",
             total: String(total),
-            balance_after: data.participants[0].balance,
+            discount: String(total - charged),
+            balance_after: buyer.balance,
             state: "confirmed",
             items,
           };
@@ -228,6 +231,7 @@ async function setup(
         return json({
           id: purchase.id,
           total: purchase.total,
+          discount: purchase.discount,
           balance_after: purchase.balance_after,
           state: "confirmed",
         });
@@ -388,7 +392,7 @@ test("Carrito, cantidades, costo, confirmación, éxito, historial y siguiente p
   ).toBeVisible();
   await noOverflow(page);
 });
-test("Saldo insuficiente bloquea confirmación sin límite por stock", async ({
+test("Saldo insuficiente aplica un descuento y permite confirmar", async ({
   page,
 }) => {
   await setup(page);
@@ -397,10 +401,9 @@ test("Saldo insuficiente bloquea confirmación sin límite por stock", async ({
     await page
       .getByRole("button", { name: "Agregar Cobija de prueba" })
       .click();
-  await expect(page.getByRole("alert")).toContainText("supera las horas");
-  await expect(
-    page.getByRole("button", { name: "Revisar compra" }),
-  ).toBeDisabled();
+  await expect(page.getByText(/Descuento por horas faltantes/)).toContainText(
+    "2 h",
+  );
   for (let i = 0; i < 3; i++)
     await page
       .getByRole("button", { name: "Agregar Cobija de prueba" })
@@ -409,6 +412,13 @@ test("Saldo insuficiente bloquea confirmación sin límite por stock", async ({
     page.getByRole("button", { name: "Agregar Cobija de prueba" }),
   ).toBeEnabled();
   await noOverflow(page);
+  await page.getByRole("button", { name: "Revisar compra" }).click();
+  await page.getByRole("button", { name: "Confirmar compra" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Compra registrada correctamente" }),
+  ).toBeVisible();
+  await expect(page.getByText("8 h", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 h", { exact: true })).toBeVisible();
 });
 test("Conflicto de precio vuelve a edición sin mostrar éxito", async ({
   page,

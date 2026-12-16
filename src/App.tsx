@@ -32,6 +32,7 @@ import { supabase, rpc, snapshot, simpleAccess, publicAccess } from "./api";
 import {
   calculateCart,
   categories,
+  chargedHours,
   dateTime,
   groups,
   hours,
@@ -961,9 +962,17 @@ function Checkout({
         <p>{person.group_name}</p>
         <div className="receipt-summary">
           <div>
-            <span>Horas gastadas</span>
-            <strong>{hours(receipt.total)}</strong>
+            <span>Horas cobradas</span>
+            <strong>
+              {hours(chargedHours(receipt.total, receipt.discount))}
+            </strong>
           </div>
+          {Number(receipt.discount ?? 0) > 0 && (
+            <div>
+              <span>Descuento</span>
+              <strong>{hours(receipt.discount!)} h</strong>
+            </div>
+          )}
           <div>
             <span>Nuevo saldo</span>
             <strong>{hours(receipt.balance_after)} h</strong>
@@ -1010,7 +1019,6 @@ function Checkout({
           Este participante ya realizó una compra durante esta CAIE Tienda.
           ¿Deseas continuar?
         </Alert>
-        <p>Puede realizar otra compra si todavía tiene horas disponibles.</p>
         <button className="primary" onClick={() => setWarned(true)}>
           Continuar con la compra
         </button>
@@ -1221,16 +1229,17 @@ function Checkout({
             <span>{calculation.count} artículos · Total</span>
             <strong>{hours(calculation.total)} h</strong>
           </div>
-          <div
-            className={`remaining ${Number(calculation.remaining) < 0 ? "negative" : ""}`}
-          >
+          <div className="remaining">
             <span>Saldo restante</span>
             <strong>{hours(calculation.remaining)} horas</strong>
           </div>
-          {Number(calculation.remaining) < 0 && (
-            <Alert>
-              El carrito supera las horas disponibles. Quita algunos artículos.
-            </Alert>
+          {Number(calculation.discount) > 0 && (
+            <div className="notice" role="status">
+              Descuento por horas faltantes:{" "}
+              <strong>{hours(calculation.discount)} h</strong>. Se cobrarán{" "}
+              <strong>{hours(calculation.charged)} h</strong> del saldo
+              disponible.
+            </div>
           )}
           {calculation.items.some((p) => !purchasable(p)) && (
             <Alert>
@@ -1446,8 +1455,15 @@ function PurchaseHistory({
               </div>
             ))}
             <div className="purchase-total">
-              Total <strong>{hours(c.total)} horas</strong>
+              Horas cobradas{" "}
+              <strong>{hours(chargedHours(c.total, c.discount))}</strong>
             </div>
+            {Number(c.discount ?? 0) > 0 && (
+              <p>
+                Descuento: {hours(c.discount!)} h de un total de{" "}
+                {hours(c.total)} h.
+              </p>
+            )}
             {c.cancellation_reason && <p>Motivo: {c.cancellation_reason}</p>}
             {data.profile.role === "admin" && c.state === "confirmed" && (
               <button

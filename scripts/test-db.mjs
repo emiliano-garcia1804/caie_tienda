@@ -337,13 +337,25 @@ try {
     assert.equal(r.balance_after, "0.000");
     assert.deepEqual(await balances(), ["0.000", 17, 1]);
   });
+  await test("Descuento por saldo insuficiente, reintento y devolución del importe cobrado", async () => {
+    await seed({ balance: "1" });
+    const key = randomUUID();
+    const receipt = await buy(operators[0], ids.people[0], items(), key);
+    assert.equal(receipt.total, "2.000");
+    assert.equal(receipt.discount, "1.000");
+    assert.equal(receipt.balance_after, "0.000");
+    assert.deepEqual(
+      await buy(operators[0], ids.people[0], items(), key),
+      receipt,
+    );
+    assert.deepEqual(await balances(), ["0.000", 19, 1]);
+    await as(admin, "select public.cancel_purchase($1,$2)", [
+      receipt.id,
+      "Anulación sintética",
+    ]);
+    assert.deepEqual(await balances(), ["1.000", 20, 1]);
+  });
   for (const [name, setup, selection, message] of [
-    [
-      "Saldo insuficiente",
-      () => seed({ balance: "1" }),
-      () => items(),
-      /Saldo insuficiente/,
-    ],
     [
       "Precio NA",
       async () => {
@@ -500,7 +512,7 @@ try {
   });
   await test("Producto no listado: errores revierten alta, auditoría y compra", async () => {
     await seed({ balance: "1" });
-    const id = randomUUID();
+    const [id, missingId] = [randomUUID(), randomUUID()].sort();
     const selection = [
       {
         product_id: id,
@@ -510,10 +522,11 @@ try {
         new_name: "Producto sintético",
         new_category: "Hogar",
       },
+      { product_id: missingId, quantity: 1, expected_price: "2" },
     ];
     await assert.rejects(
       () => buy(operators[0], ids.people[0], selection),
-      /Saldo insuficiente/,
+      /pendiente o no está disponible/,
     );
     assert.equal(
       (
@@ -1146,7 +1159,16 @@ try {
     const before = (
       await pool.query("select count(*)::int n from public.audit_log")
     ).rows[0].n;
-    await assert.rejects(() => publicBuy(), /Saldo insuficiente/);
+    await assert.rejects(
+      () =>
+        openStore("confirm_purchase", {
+          p_participant: ids.people[0],
+          p_event: ids.event,
+          p_key: randomUUID(),
+          p_items: items(ids.products[0], 0),
+        }),
+      /cantidades deben ser enteras/,
+    );
     assert.deepEqual(await balances(), ["1.000", 20, 0]);
     assert.equal(
       (await pool.query("select count(*)::int n from public.audit_log")).rows[0]
