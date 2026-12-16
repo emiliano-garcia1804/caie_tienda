@@ -273,6 +273,31 @@ async function openCheckout(page: Page) {
     page.getByRole("heading", { name: "Seleccionar artículos" }),
   ).toBeVisible();
 }
+
+test("registra un participante y continúa en el flujo de compra", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.getByRole("link", { name: "Nueva compra" }).last().click();
+  await page.getByRole("link", { name: /Pequeños/ }).click();
+  await page
+    .getByRole("textbox", { name: "Buscar por nombre" })
+    .fill("Persona Nueva");
+  await page.getByRole("button", { name: "Agregar participante" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Nombre", exact: true }),
+  ).toHaveValue("Persona Nueva");
+  await page
+    .getByRole("spinbutton", { name: "Saldo inicial de horas" })
+    .fill("5.5");
+  await page.getByRole("button", { name: "Guardar participante" }).click();
+  await page.getByRole("link", { name: /Persona Nueva/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Seleccionar artículos" }),
+  ).toBeVisible();
+  await expect(page.getByText("5.5 h", { exact: true })).toBeVisible();
+});
+
 async function noOverflow(page: Page) {
   expect(
     await page.evaluate(

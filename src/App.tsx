@@ -381,7 +381,12 @@ export default function App({ accessError }: { accessError?: string | null }) {
         <Routes>
           <Route path="/" element={<Start data={data} />} />
           <Route path="/groups" element={<Groups data={data} />} />
-          <Route path="/groups/:group" element={<Participants data={data} />} />
+          <Route
+            path="/groups/:group"
+            element={
+              <Participants data={data} refresh={refresh} online={online} />
+            }
+          />
           <Route
             path="/buy/:id"
             element={<Checkout data={data} refresh={refresh} online={online} />}
@@ -542,10 +547,69 @@ function Groups({ data }: { data: Snapshot }) {
     </>
   );
 }
-function Participants({ data }: { data: Snapshot }) {
+function Participants({
+  data,
+  refresh,
+  online,
+}: {
+  data: Snapshot;
+  refresh: () => Promise<void>;
+  online: boolean;
+}) {
   const { group } = useParams(),
     [search, setSearch] = useState(""),
-    [filter, setFilter] = useState("Todos");
+    [filter, setFilter] = useState("Todos"),
+    [adding, setAdding] = useState(false),
+    [name, setName] = useState(""),
+    [balance, setBalance] = useState(""),
+    [saving, setSaving] = useState(false),
+    [notice, setNotice] = useState(""),
+    [error, setError] = useState("");
+  const canAdd =
+    data.profile.role === "admin" && groups.some((g) => g === group);
+
+  async function addParticipant(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const participantName = name.trim();
+    if (!canAdd || !online || saving || !participantName) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const current = await snapshot();
+      if (
+        current.participants.some(
+          (p) =>
+            p.group_name === group &&
+            normalize(p.name) === normalize(participantName),
+        )
+      ) {
+        setError(
+          "Ya hay alguien con ese nombre en el grupo. Revisa la lista antes de registrarlo.",
+        );
+      } else {
+        await rpc("admin_participant", {
+          p_id: null,
+          p_name: participantName,
+          p_group: group,
+          p_balance: balance,
+          p_expected_balance: null,
+          p_reason: "Registro inicial durante la compra",
+        });
+        setAdding(false);
+        setNotice(
+          "Participante guardado. Selecciónalo para continuar con la compra.",
+        );
+      }
+      setSearch(participantName);
+      setFilter("Todos");
+      await refresh();
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
   const list = data.participants
     .filter(
       (p) =>
@@ -565,6 +629,61 @@ function Participants({ data }: { data: Snapshot }) {
       <h1>{group}</h1>
       <p>Encuentra a la persona que vamos a atender.</p>
       <SearchBox value={search} onChange={setSearch} />
+      {canAdd &&
+        (adding ? (
+          <form className="panel" onSubmit={addParticipant}>
+            <h2>Nuevo participante</h2>
+            <label>
+              Nombre
+              <input
+                required
+                maxLength={200}
+                pattern={".*\\S.*"}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <label>
+              Saldo inicial de horas
+              <input
+                required
+                type="number"
+                min="0"
+                max="999999999.999"
+                step="0.001"
+                value={balance}
+                onChange={(e) => setBalance(e.target.value)}
+              />
+            </label>
+            {error && <Alert>{error}</Alert>}
+            <button className="primary" disabled={saving || !online}>
+              {saving ? "Guardando…" : "Guardar participante"}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={saving}
+              onClick={() => setAdding(false)}
+            >
+              Cancelar
+            </button>
+          </form>
+        ) : (
+          <button
+            className="secondary"
+            onClick={() => {
+              setName(search.trim());
+              setBalance("");
+              setNotice("");
+              setError("");
+              setAdding(true);
+            }}
+          >
+            <Plus size={18} />
+            Agregar participante
+          </button>
+        ))}
+      {notice && <p role="status">{notice}</p>}
       <div className="chips">
         {["Todos", "Pendientes", "Ya compraron"].map((f) => (
           <button
