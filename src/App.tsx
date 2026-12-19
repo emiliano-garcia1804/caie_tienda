@@ -514,6 +514,9 @@ function Start({ data }: { data: Snapshot }) {
   );
 }
 function Groups({ data }: { data: Snapshot }) {
+  const rosterGroups = groups.filter((group) =>
+    data.participants.some((participant) => participant.group_name === group),
+  );
   return (
     <>
       <Back to="/">Inicio</Back>
@@ -521,7 +524,7 @@ function Groups({ data }: { data: Snapshot }) {
       <h1>¿A qué grupo pertenece?</h1>
       <p>Selecciona el grupo para encontrar al participante.</p>
       <div className="group-grid">
-        {groups.map((g, i) => (
+        {rosterGroups.map((g, i) => (
           <Link
             className={`group-card group-${i}`}
             key={g}
