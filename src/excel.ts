@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 import {
   categories,
+  chargedHours,
   groups,
   normalize,
   dateTime,
@@ -202,9 +203,11 @@ export async function exportWorkbook(data: Snapshot): Promise<ArrayBuffer> {
     "Subtotal",
     "Operador",
     "Estado de la compra",
+    "Descuento (horas)",
+    "Horas cobradas",
   ]);
   for (const c of data.purchases)
-    for (const i of c.items)
+    for (const [index, i] of c.items.entries())
       mov.addRow([
         dateTime(c.created_at),
         data.events.find((e) => e.id === c.event_id)?.name ?? "",
@@ -216,6 +219,8 @@ export async function exportWorkbook(data: Snapshot): Promise<ArrayBuffer> {
         Number(i.subtotal),
         data.operators.find((o) => o.id === c.operator_id)?.display_name ?? "",
         c.state === "confirmed" ? "Confirmada" : "Anulada",
+        index === 0 ? Number(c.discount ?? 0) : null,
+        index === 0 ? Number(chargedHours(c.total, c.discount)) : null,
       ]);
   for (const s of wb.worksheets) {
     s.views = [{ state: "frozen", ySplit: 1 }];

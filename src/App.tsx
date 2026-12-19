@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   Link,
@@ -5,6 +6,7 @@ import {
   Route,
   Routes,
   useNavigate,
+  useLocation,
   useParams,
   useBlocker,
 } from "react-router-dom";
@@ -32,6 +34,7 @@ import { supabase, rpc, snapshot, simpleAccess, publicAccess } from "./api";
 import {
   calculateCart,
   categories,
+  chargedHours,
   dateTime,
   groups,
   hours,
@@ -40,6 +43,7 @@ import {
   type Cart,
   type Participant,
   type Product,
+  type Purchase,
   type Receipt,
   type Snapshot,
 } from "./domain";
@@ -381,7 +385,12 @@ export default function App({ accessError }: { accessError?: string | null }) {
         <Routes>
           <Route path="/" element={<Start data={data} />} />
           <Route path="/groups" element={<Groups data={data} />} />
-          <Route path="/groups/:group" element={<Participants data={data} />} />
+          <Route
+            path="/groups/:group"
+            element={
+              <Participants data={data} refresh={refresh} online={online} />
+            }
+          />
           <Route
             path="/buy/:id"
             element={<Checkout data={data} refresh={refresh} online={online} />}
@@ -395,6 +404,7 @@ export default function App({ accessError }: { accessError?: string | null }) {
             path="/history"
             element={<PurchaseHistory data={data} refresh={refresh} />}
           />
+          <Route path="/history/:purchaseId/edit" element={<EditPurchaseRoute data={data} refresh={refresh} />} />
           <Route
             path="/admin"
             element={
@@ -549,10 +559,69 @@ function Groups({ data }: { data: Snapshot }) {
     </>
   );
 }
-function Participants({ data }: { data: Snapshot }) {
+function Participants({
+  data,
+  refresh,
+  online,
+}: {
+  data: Snapshot;
+  refresh: () => Promise<void>;
+  online: boolean;
+}) {
   const { group } = useParams(),
     [search, setSearch] = useState(""),
-    [filter, setFilter] = useState("Todos");
+    [filter, setFilter] = useState("Todos"),
+    [adding, setAdding] = useState(false),
+    [name, setName] = useState(""),
+    [balance, setBalance] = useState(""),
+    [saving, setSaving] = useState(false),
+    [notice, setNotice] = useState(""),
+    [error, setError] = useState("");
+  const canAdd =
+    data.profile.role === "admin" && groups.some((g) => g === group);
+
+  async function addParticipant(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const participantName = name.trim();
+    if (!canAdd || !online || saving || !participantName) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const current = await snapshot();
+      if (
+        current.participants.some(
+          (p) =>
+            p.group_name === group &&
+            normalize(p.name) === normalize(participantName),
+        )
+      ) {
+        setError(
+          "Ya hay alguien con ese nombre en el grupo. Revisa la lista antes de registrarlo.",
+        );
+      } else {
+        await rpc("admin_participant", {
+          p_id: null,
+          p_name: participantName,
+          p_group: group,
+          p_balance: balance,
+          p_expected_balance: null,
+          p_reason: "Registro inicial durante la compra",
+        });
+        setAdding(false);
+        setNotice(
+          "Participante guardado. Selecciónalo para continuar con la compra.",
+        );
+      }
+      setSearch(participantName);
+      setFilter("Todos");
+      await refresh();
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
   const list = data.participants
     .filter(
       (p) =>
@@ -572,6 +641,61 @@ function Participants({ data }: { data: Snapshot }) {
       <h1>{group}</h1>
       <p>Encuentra a la persona que vamos a atender.</p>
       <SearchBox value={search} onChange={setSearch} />
+      {canAdd &&
+        (adding ? (
+          <form className="panel" onSubmit={addParticipant}>
+            <h2>Nuevo participante</h2>
+            <label>
+              Nombre
+              <input
+                required
+                maxLength={200}
+                pattern={".*\\S.*"}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <label>
+              Saldo inicial de horas
+              <input
+                required
+                type="number"
+                min="0"
+                max="999999999.999"
+                step="0.001"
+                value={balance}
+                onChange={(e) => setBalance(e.target.value)}
+              />
+            </label>
+            {error && <Alert>{error}</Alert>}
+            <button className="primary" disabled={saving || !online}>
+              {saving ? "Guardando…" : "Guardar participante"}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={saving}
+              onClick={() => setAdding(false)}
+            >
+              Cancelar
+            </button>
+          </form>
+        ) : (
+          <button
+            className="secondary"
+            onClick={() => {
+              setName(search.trim());
+              setBalance("");
+              setNotice("");
+              setError("");
+              setAdding(true);
+            }}
+          >
+            <Plus size={18} />
+            Agregar participante
+          </button>
+        ))}
+      {notice && <p role="status">{notice}</p>}
       <div className="chips">
         {["Todos", "Pendientes", "Ya compraron"].map((f) => (
           <button
@@ -607,14 +731,28 @@ function Participants({ data }: { data: Snapshot }) {
     </>
   );
 }
+function QuantityControl({name, quantity, maxQuantity, disabled = false, change}: {
+  name: string; quantity: number; maxQuantity: number; disabled?: boolean; change: (quantity: number) => void;
+}) {
+  return <div className="quantity">
+    <button type="button" aria-label={`Quitar ${name}`} disabled={disabled || quantity === 0} onClick={() => change(quantity - 1)}><Minus size={17} /></button>
+    <output aria-label={`Cantidad de ${name}`}>{quantity}</output>
+    <button type="button" aria-label={`Agregar ${name}`} disabled={disabled || quantity >= maxQuantity} onClick={() => change(quantity + 1)}><Plus size={17} /></button>
+  </div>;
+}
+
 function ProductCard({
   p,
   quantity = 0,
   change,
+  maxQuantity = 999999,
+  locked = false,
 }: {
   p: Product;
   quantity?: number;
   change?: (n: number) => void;
+  maxQuantity?: number;
+  locked?: boolean;
 }) {
   return (
     <article className={`product-card ${!purchasable(p) ? "unavailable" : ""}`}>
@@ -654,23 +792,7 @@ function ProductCard({
         )}
       </div>
       {change && (
-        <div className="quantity">
-          <button
-            aria-label={`Quitar ${p.name}`}
-            disabled={!quantity}
-            onClick={() => change(Math.max(0, quantity - 1))}
-          >
-            <Minus size={17} />
-          </button>
-          <output aria-label={`Cantidad de ${p.name}`}>{quantity}</output>
-          <button
-            aria-label={`Agregar ${p.name}`}
-            disabled={!purchasable(p) || quantity >= 999999}
-            onClick={() => change(quantity + 1)}
-          >
-            <Plus size={17} />
-          </button>
-        </div>
+        <QuantityControl name={p.name} quantity={quantity} maxQuantity={purchasable(p) ? maxQuantity : 0} disabled={locked} change={change} />
       )}
     </article>
   );
@@ -849,9 +971,17 @@ function Checkout({
         <p>{person.group_name}</p>
         <div className="receipt-summary">
           <div>
-            <span>Horas gastadas</span>
-            <strong>{hours(receipt.total)}</strong>
+            <span>Horas cobradas</span>
+            <strong>
+              {hours(chargedHours(receipt.total, receipt.discount))}
+            </strong>
           </div>
+          {Number(receipt.discount ?? 0) > 0 && (
+            <div>
+              <span>Descuento</span>
+              <strong>{hours(receipt.discount!)} h</strong>
+            </div>
+          )}
           <div>
             <span>Nuevo saldo</span>
             <strong>{hours(receipt.balance_after)} h</strong>
@@ -898,7 +1028,6 @@ function Checkout({
           Este participante ya realizó una compra durante esta CAIE Tienda.
           ¿Deseas continuar?
         </Alert>
-        <p>Puede realizar otra compra si todavía tiene horas disponibles.</p>
         <button className="primary" onClick={() => setWarned(true)}>
           Continuar con la compra
         </button>
@@ -1109,16 +1238,17 @@ function Checkout({
             <span>{calculation.count} artículos · Total</span>
             <strong>{hours(calculation.total)} h</strong>
           </div>
-          <div
-            className={`remaining ${Number(calculation.remaining) < 0 ? "negative" : ""}`}
-          >
+          <div className="remaining">
             <span>Saldo restante</span>
             <strong>{hours(calculation.remaining)} horas</strong>
           </div>
-          {Number(calculation.remaining) < 0 && (
-            <Alert>
-              El carrito supera las horas disponibles. Quita algunos artículos.
-            </Alert>
+          {Number(calculation.discount) > 0 && (
+            <div className="notice" role="status">
+              Descuento por horas faltantes:{" "}
+              <strong>{hours(calculation.discount)} h</strong>. Se cobrarán{" "}
+              <strong>{hours(calculation.charged)} h</strong> del saldo
+              disponible.
+            </div>
           )}
           {calculation.items.some((p) => !purchasable(p)) && (
             <Alert>
@@ -1177,8 +1307,10 @@ function Checkout({
 }
 function CartItems({
   calculation,
+  renderQuantity,
 }: {
   calculation: ReturnType<typeof calculateCart>;
+  renderQuantity?: (item: ReturnType<typeof calculateCart>["items"][number]) => ReactNode;
 }) {
   return (
     <div className="cart-items">
@@ -1186,7 +1318,7 @@ function CartItems({
         <p className="muted">Agrega productos para comenzar.</p>
       ) : (
         calculation.items.map((i) => (
-          <div key={i.id}>
+          <div key={i.id} className={renderQuantity ? "cart-edit-item" : undefined}>
             <span>
               <strong>{i.name}</strong>
               <small>
@@ -1195,12 +1327,114 @@ function CartItems({
               </small>
             </span>
             <strong>{hours(i.subtotal)} h</strong>
+            {renderQuantity?.(i)}
           </div>
         ))
       )}
     </div>
   );
 }
+function EditPurchaseRoute({data, refresh}: {data: Snapshot; refresh: () => Promise<void>}) {
+  const {purchaseId} = useParams();
+  const purchase = data.purchases.find((entry) => entry.id === purchaseId);
+  const buyer = data.participants.find((entry) => entry.id === purchase?.participant_id);
+  if (data.profile.role !== "admin" || purchase?.state !== "confirmed" || !buyer ||
+      !data.events.some((event) => event.id === purchase.event_id && event.state === "active")) {
+    return <><Back to="/history">Historial</Back><Empty>Esta compra no se puede editar.</Empty></>;
+  }
+  return <EditPurchase key={purchase.id} purchase={purchase} buyer={buyer} products={data.products} refresh={refresh} />;
+}
+
+function EditPurchase({purchase, buyer, products, refresh}: {
+  purchase: Purchase; buyer: Participant; products: Product[]; refresh: () => Promise<void>;
+}) {
+  const navigate = useNavigate();
+  const [revision] = useState(purchase.revision ?? 0);
+  const [cart, setCart] = useState<Cart>(() => Object.fromEntries(purchase.items.map((line) => [line.product_id, line.quantity])));
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("Todas");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const oldLines = new Map(purchase.items.map((item) => [item.product_id, item]));
+  const catalog = products.map((product) => {
+    const line = oldLines.get(product.id);
+    return line ? {...product, name: line.product_name, price: line.unit_price,
+      stock: product.stock === null ? null : product.stock + line.quantity, active: true} : product;
+  });
+  const available = new Decimal(buyer.balance).plus(chargedHours(purchase.total, purchase.discount));
+  const calculation = calculateCart(cart, catalog, available.toString());
+  const stale = revision !== (purchase.revision ?? 0);
+  const changed = calculation.items.length !== purchase.items.length ||
+    purchase.items.some((item) => cart[item.product_id] !== item.quantity);
+
+  function quantityLimit(id: string) {
+    const product = products.find((entry) => entry.id === id);
+    return product && purchasable(product) ? 999999 : (oldLines.get(id)?.quantity ?? 0);
+  }
+  function change(id: string, quantity: number) {
+    if (!busy && !stale) setCart((current) => ({...current, [id]: quantity}));
+  }
+  async function save() {
+    if (busy || stale || !changed || !calculation.valid) return;
+    setBusy(true);
+    setError("");
+    try {
+      await rpc("edit_purchase", {
+        p_purchase: purchase.id,
+        p_revision: revision,
+        p_expected_charge: calculation.charged,
+        p_items: calculation.items.map((item) => ({product_id: item.id, quantity: item.quantity, expected_price: item.price})),
+      });
+      await refresh();
+      navigate("/history", {state: {edited: true}});
+    } catch (failure) {
+      setError((failure as Error).message);
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <Back to="/history">Historial</Back>
+    <h1>Editar compra</h1>
+    <p>{purchase.participant_name} · {purchase.participant_group}</p>
+    {stale && <Alert>La compra ya cambió. Vuelve al historial y ábrela de nuevo.</Alert>}
+    {error && <Alert>{error}</Alert>}
+    <div className="checkout-layout">
+      <section>
+        <ProductFilters {...{search, setSearch, category, setCategory}} />
+        <div className="catalog">
+          {catalog.filter((item) => (purchasable(item) || cart[item.id] > 0) &&
+            normalize(item.name).includes(normalize(search)) &&
+            (category === "Todas" || item.category === category)).map((item) => (
+              <ProductCard key={item.id} p={item} quantity={cart[item.id] ?? 0}
+                maxQuantity={quantityLimit(item.id)} locked={busy || stale}
+                change={(quantity) => change(item.id, quantity)} />
+          ))}
+        </div>
+      </section>
+      <aside className="cart panel" aria-labelledby="edited-cart-title">
+        <h2 id="edited-cart-title">Compra corregida</h2>
+        <CartItems calculation={calculation} renderQuantity={(item) => (
+          <QuantityControl name={item.name} quantity={item.quantity} maxQuantity={quantityLimit(item.id)}
+            disabled={busy || stale} change={(quantity) => change(item.id, quantity)} />
+        )} />
+        <div className="cart-total"><span>Cobro anterior</span><strong>{hours(chargedHours(purchase.total, purchase.discount))} h</strong></div>
+        <div className="cart-total"><span>Nuevo cobro</span><strong>{hours(calculation.charged)} h</strong></div>
+        {Number(calculation.discount) > 0 && <p>Descuento: {hours(calculation.discount)} h</p>}
+        <div className="remaining"><span>Saldo después del cambio</span><strong>{hours(calculation.remaining)} h</strong></div>
+        {calculation.items.some((item) => item.stock !== null && item.quantity > item.stock) &&
+          <p className="notice">La edición dejará existencias negativas. Verifica los artículos disponibles.</p>}
+        {!calculation.items.length && <p>Para quitar todos los artículos, usa Anular compra desde el historial.</p>}
+        <button className="primary" type="button" disabled={!calculation.valid || !changed || busy || stale} onClick={() => void save()}>
+          {busy ? "Guardando…" : "Guardar cambios"}
+        </button>
+      </aside>
+    </div>
+  </>;
+}
+
 function PurchaseHistory({
   data,
   refresh,
@@ -1208,6 +1442,8 @@ function PurchaseHistory({
   data: Snapshot;
   refresh: () => Promise<void>;
 }) {
+  const location = useLocation();
+  const activeEvent = data.events.find((event) => event.state === "active");
   const [search, setSearch] = useState(""),
     [event, setEvent] = useState(""),
     [group, setGroup] = useState(""),
@@ -1250,6 +1486,7 @@ function PurchaseHistory({
     <>
       <Back to="/">Inicio</Back>
       <h1>Historial de compras</h1>
+      {location.state?.edited && <p className="notice" role="status">Compra editada correctamente.</p>}
       <p>Cada intercambio queda registrado aquí.</p>
       <SearchBox
         value={search}
@@ -1322,7 +1559,7 @@ function PurchaseHistory({
               <span
                 className={`badge ${c.state === "confirmed" ? "done" : "cancelled"}`}
               >
-                {c.state === "confirmed" ? "Confirmada" : "Anulada"}
+                {c.state === "confirmed" ? (c.revision ? "Editada" : "Confirmada") : "Anulada"}
               </span>
             </div>
             {c.items.map((i) => (
@@ -1334,19 +1571,21 @@ function PurchaseHistory({
               </div>
             ))}
             <div className="purchase-total">
-              Total <strong>{hours(c.total)} horas</strong>
+              Horas cobradas{" "}
+              <strong>{hours(chargedHours(c.total, c.discount))}</strong>
             </div>
+            {Number(c.discount ?? 0) > 0 && (
+              <p>
+                Descuento: {hours(c.discount!)} h de un total de{" "}
+                {hours(c.total)} h.
+              </p>
+            )}
             {c.cancellation_reason && <p>Motivo: {c.cancellation_reason}</p>}
             {data.profile.role === "admin" && c.state === "confirmed" && (
-              <button
-                className="danger-text"
-                onClick={() => {
-                  setCancel(c.id);
-                  setError("");
-                }}
-              >
-                Anular compra
-              </button>
+              <div className="purchase-actions">
+                {c.event_id === activeEvent?.id && <Link className="secondary" to={`/history/${c.id}/edit`}>Editar compra</Link>}
+                <button type="button" className="secondary purchase-cancel" onClick={() => {setReason(""); setCancel(c.id); setError("");}}>Anular compra</button>
+              </div>
             )}
           </article>
         ))}

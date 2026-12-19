@@ -111,7 +111,7 @@ async function setup(
   const data = fixture();
   if (options.dividedGroups) {
     for (const group of ["Grandes 1", "Grandes 2", "Grandes 3"]) {
-      data.participants.push({ id: group, name: `Persona ${group}`, group_name: group, balance: "8", purchased: false });
+      data.participants.push({id: group, name: `Persona ${group}`, group_name: group, balance: "8", purchased: false});
     }
   }
   let first = true;
@@ -203,24 +203,27 @@ async function setup(
             (t: number, i: any) => t + Number(i.subtotal),
             0,
           );
-          data.participants[0].balance = String(
-            Number(data.participants[0].balance) - total,
-          );
-          data.participants[0].purchased = true;
+          const buyer = data.participants.find(
+            (p) => p.id === body.p_participant,
+          )!;
+          const charged = Math.min(Number(buyer.balance), total);
+          buyer.balance = String(Number(buyer.balance) - charged);
+          buyer.purchased = true;
           for (const i of items)
             data.products.find((p) => p.id === i.product_id)!.stock! -=
               i.quantity;
           purchase = {
             id: "purchase-test",
             idempotency_key: body.p_key,
-            participant_id: person,
-            participant_name: data.participants[0].name,
-            participant_group: "Pequeños",
+            participant_id: buyer.id,
+            participant_name: buyer.name,
+            participant_group: buyer.group_name,
             event_id: event,
             operator_id: user,
             created_at: "2026-10-09T18:00:00Z",
             total: String(total),
-            balance_after: data.participants[0].balance,
+            discount: String(total - charged),
+            balance_after: buyer.balance,
             state: "confirmed",
             items,
           };
@@ -233,9 +236,18 @@ async function setup(
         return json({
           id: purchase.id,
           total: purchase.total,
+          discount: purchase.discount,
           balance_after: purchase.balance_after,
           state: "confirmed",
         });
+      }
+      if (url.includes("/rpc/edit_purchase")) {
+        expect(body.p_revision).toBe(0);
+        expect(body.p_items).toEqual([{product_id: product, quantity: 2, expected_price: "2"}]);
+        expect(body.p_expected_charge).toBe("4");
+        const purchase = data.purchases.find((entry) => entry.id === body.p_purchase);
+        purchase.revision = 1;
+        return json(null);
       }
       if (url.includes("/rpc/admin_participant")) {
         if (body.p_id === null)
@@ -278,6 +290,31 @@ async function openCheckout(page: Page) {
     page.getByRole("heading", { name: "Seleccionar artículos" }),
   ).toBeVisible();
 }
+
+test("registra un participante y continúa en el flujo de compra", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.getByRole("link", { name: "Nueva compra" }).last().click();
+  await page.getByRole("link", { name: /Pequeños/ }).click();
+  await page
+    .getByRole("textbox", { name: "Buscar por nombre" })
+    .fill("Persona Nueva");
+  await page.getByRole("button", { name: "Agregar participante" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Nombre", exact: true }),
+  ).toHaveValue("Persona Nueva");
+  await page
+    .getByRole("spinbutton", { name: "Saldo inicial de horas" })
+    .fill("5.5");
+  await page.getByRole("button", { name: "Guardar participante" }).click();
+  await page.getByRole("link", { name: /Persona Nueva/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Seleccionar artículos" }),
+  ).toBeVisible();
+  await expect(page.getByText("5.5 h", { exact: true })).toBeVisible();
+});
+
 async function noOverflow(page: Page) {
   expect(
     await page.evaluate(
@@ -382,7 +419,24 @@ test("Carrito, cantidades, costo, confirmación, éxito, historial y siguiente p
   ).toBeVisible();
   await noOverflow(page);
 });
-test("Saldo insuficiente bloquea confirmación sin límite por stock", async ({
+test("Edita una compra desde el panel Compra corregida", async ({page}) => {
+  await setup(page);
+  await openCheckout(page);
+  await page.getByRole("button", {name: "Agregar Cobija de prueba"}).click();
+  await page.getByRole("button", {name: "Revisar compra"}).click();
+  await page.getByRole("button", {name: "Confirmar compra"}).click();
+  await expect(page.getByRole("heading", {name: "Compra registrada correctamente"})).toBeVisible();
+  await page.getByRole("link", {name: "Historial", exact: true}).click();
+  await page.getByRole("link", {name: "Editar compra"}).click();
+  const summary = page.getByRole("complementary", {name: "Compra corregida"});
+  await summary.getByRole("button", {name: "Agregar Cobija de prueba"}).click();
+  await expect(summary.getByText("4 h", {exact: true}).last()).toBeVisible();
+  await page.getByRole("button", {name: "Guardar cambios"}).click();
+  await expect(page.getByText("Compra editada correctamente.")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Anular compra"})).toBeVisible();
+});
+
+test("Saldo insuficiente aplica un descuento y permite confirmar", async ({
   page,
 }) => {
   await setup(page);
@@ -391,10 +445,9 @@ test("Saldo insuficiente bloquea confirmación sin límite por stock", async ({
     await page
       .getByRole("button", { name: "Agregar Cobija de prueba" })
       .click();
-  await expect(page.getByRole("alert")).toContainText("supera las horas");
-  await expect(
-    page.getByRole("button", { name: "Revisar compra" }),
-  ).toBeDisabled();
+  await expect(page.getByText(/Descuento por horas faltantes/)).toContainText(
+    "2 h",
+  );
   for (let i = 0; i < 3; i++)
     await page
       .getByRole("button", { name: "Agregar Cobija de prueba" })
@@ -403,6 +456,13 @@ test("Saldo insuficiente bloquea confirmación sin límite por stock", async ({
     page.getByRole("button", { name: "Agregar Cobija de prueba" }),
   ).toBeEnabled();
   await noOverflow(page);
+  await page.getByRole("button", { name: "Revisar compra" }).click();
+  await page.getByRole("button", { name: "Confirmar compra" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Compra registrada correctamente" }),
+  ).toBeVisible();
+  await expect(page.getByText("8 h", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 h", { exact: true })).toBeVisible();
 });
 test("Conflicto de precio vuelve a edición sin mostrar éxito", async ({
   page,
