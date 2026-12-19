@@ -513,10 +513,14 @@ function Start({ data }: { data: Snapshot }) {
     </>
   );
 }
+function rosterGroupOptions(participants: Snapshot["participants"]) {
+  const roster = new Set(participants.map((participant) => participant.group_name));
+  const dividedGroups = groups.some((group) => group.startsWith("Grandes ") && roster.has(group));
+  return groups.filter((group) => dividedGroups ? roster.has(group) : !group.startsWith("Grandes "));
+}
+
 function Groups({ data }: { data: Snapshot }) {
-  const rosterGroups = groups.filter((group) =>
-    data.participants.some((participant) => participant.group_name === group),
-  );
+  const rosterGroups = rosterGroupOptions(data.participants);
   return (
     <>
       <Back to="/">Inicio</Back>
@@ -1540,6 +1544,7 @@ type AdminProps = {
   busy: boolean;
 };
 function ParticipantAdmin({ data, action, busy }: AdminProps) {
+  const availableGroups = rosterGroupOptions(data.participants);
   const [search, setSearch] = useState(""),
     [group, setGroup] = useState(""),
     [person, setPerson] = useState<Participant | null | undefined>(),
@@ -1555,7 +1560,7 @@ function ParticipantAdmin({ data, action, busy }: AdminProps) {
           onClick={() => {
             setPerson(null);
             setName("");
-            setNewGroup(groups[0]);
+            setNewGroup(availableGroups[0]);
             setBalance("");
             setReason("Registro inicial");
           }}
@@ -1568,7 +1573,7 @@ function ParticipantAdmin({ data, action, busy }: AdminProps) {
           Grupo
           <select value={group} onChange={(e) => setGroup(e.target.value)}>
             <option value="">Todos</option>
-            {groups.map((g) => (
+            {availableGroups.map((g) => (
               <option key={g}>{g}</option>
             ))}
           </select>
@@ -1633,7 +1638,7 @@ function ParticipantAdmin({ data, action, busy }: AdminProps) {
               value={newGroup}
               onChange={(e) => setNewGroup(e.target.value)}
             >
-              {groups.map((g) => (
+              {availableGroups.map((g) => (
                 <option key={g}>{g}</option>
               ))}
             </select>
