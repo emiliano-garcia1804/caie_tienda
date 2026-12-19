@@ -108,7 +108,7 @@ revoke all on function public.edit_purchase(uuid,integer,text,jsonb) from public
 grant execute on function public.edit_purchase(uuid,integer,text,jsonb) to authenticated;
 
 create or replace function public.open_store(p_operation text,p_params jsonb default '{}')
-returns jsonb language plpgsql security definer set search_path='' as $
+returns jsonb language plpgsql security definer set search_path='' as $$
 declare actor uuid; result jsonb;
  prior_sub text:=current_setting('request.jwt.claim.sub',true);
  prior_claims text:=current_setting('request.jwt.claims',true);
@@ -149,6 +149,6 @@ exception when others then
  perform set_config('request.jwt.claim.sub',coalesce(prior_sub,''),true);
  perform set_config('request.jwt.claims',coalesce(prior_claims,''),true);
  raise;
-end $;
+end $$;
 
 commit;
