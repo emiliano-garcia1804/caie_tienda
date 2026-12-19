@@ -5,6 +5,9 @@ export const groups = [
   "Grandes",
   "Mamás",
   "Papás",
+  "Grandes 1",
+  "Grandes 2",
+  "Grandes 3",
 ] as const;
 export const categories = [
   "Hogar",
