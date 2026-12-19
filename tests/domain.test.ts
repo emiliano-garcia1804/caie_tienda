@@ -23,8 +23,15 @@ describe("Carrito exacto", () => {
       valid: true,
     });
   });
-  it("rechaza saldo insuficiente", () =>
-    expect(calculateCart({ p: 3 }, [product], "0.2").valid).toBe(false));
+  it("aplica como descuento las horas faltantes sin dejar el saldo en negativo", () => {
+    expect(calculateCart({ p: 3 }, [product], "0.2")).toMatchObject({
+      total: "0.3",
+      charged: "0.2",
+      discount: "0.1",
+      remaining: "0",
+      valid: true,
+    });
+  });
   it.each([3, 0, -2])(
     "permite compras con inventario %i y horas suficientes",
     (stock) => {

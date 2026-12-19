@@ -1587,3 +1587,9 @@ footer span {
 .unlisted-product label {
   margin-bottom: 12px;
 }
+
+.purchase-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.purchase-cancel { color: #a01e32; border-color: #e5b8be; }
+.purchase-cancel:hover { background: #fff3f4; }
+.cart-items > .cart-edit-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+.cart-edit-item > .quantity { grid-column: 1 / -1; }

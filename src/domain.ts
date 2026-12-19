@@ -61,10 +61,12 @@ export type Purchase = {
   operator_id: string;
   created_at: string;
   total: string;
+  discount?: string | number;
   balance_after: string;
   state: string;
   items: Item[];
   cancellation_reason?: string;
+  revision?: number;
 };
 export type Snapshot = {
   profile: Profile;
@@ -87,6 +89,7 @@ export type Snapshot = {
 export type Receipt = {
   id: string;
   total: string;
+  discount?: string | number;
   balance_after: string;
   state: string;
 };
@@ -98,6 +101,8 @@ export const normalize = (value: string) =>
     .replace(/\s+/g, " ")
     .trim()
     .toLocaleLowerCase("es");
+export const chargedHours = (total: string, discount: string | number = 0) =>
+  new Decimal(total).minus(discount).toString();
 export const hours = (value: string | number) =>
   new Decimal(value).toDecimalPlaces(3).toString();
 export const purchasable = (p: Product) =>
@@ -115,14 +120,16 @@ export function calculateCart(
       subtotal: new Decimal(p.price ?? 0).mul(cart[p.id]).toString(),
     }));
   const total = items.reduce((v, p) => v.add(p.subtotal), new Decimal(0));
+  const charged = Decimal.min(total, balance);
   return {
     items,
     total: total.toString(),
-    remaining: new Decimal(balance).minus(total).toString(),
+    charged: charged.toString(),
+    discount: total.minus(charged).toString(),
+    remaining: new Decimal(balance).minus(charged).toString(),
     count: items.reduce((v, p) => v + p.quantity, 0),
     valid:
       items.length > 0 &&
-      total.lte(balance) &&
       items.every(
         (p) =>
           purchasable(p) &&

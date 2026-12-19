@@ -337,13 +337,44 @@ try {
     assert.equal(r.balance_after, "0.000");
     assert.deepEqual(await balances(), ["0.000", 17, 1]);
   });
+  await test("Descuento por saldo insuficiente, reintento y devolución del importe cobrado", async () => {
+    await seed({ balance: "1" });
+    const key = randomUUID();
+    const receipt = await buy(operators[0], ids.people[0], items(), key);
+    assert.equal(receipt.total, "2.000");
+    assert.equal(receipt.discount, "1.000");
+    assert.equal(receipt.balance_after, "0.000");
+    assert.deepEqual(
+      await buy(operators[0], ids.people[0], items(), key),
+      receipt,
+    );
+    assert.deepEqual(await balances(), ["0.000", 19, 1]);
+    await as(admin, "select public.cancel_purchase($1,$2)", [
+      receipt.id,
+      "Anulación sintética",
+    ]);
+    assert.deepEqual(await balances(), ["1.000", 20, 1]);
+  });
+  await test("Editar desde el evento activo corrige saldo, descuento e inventario y conserva el ID", async () => {
+    await seed({ balance: "3" });
+    const receipt = await buy(operators[0], ids.people[0], items(ids.products[0], 2));
+    const correct = "select public.edit_purchase($1,$2,$3,$4)";
+    const payload = [receipt.id, 0, "2", JSON.stringify(items(ids.products[1]))];
+    await assert.rejects(() => as(operators[0], correct, payload), /autorización/);
+    await assert.rejects(() => as(admin, correct, [receipt.id, 0, "3", payload[3]]), /Cambió el saldo/);
+    assert.deepEqual(await balances(), ["0.000", 18, 1]);
+    await as(admin, correct, payload);
+    assert.deepEqual(await balances(), ["1.000", 20, 1]);
+    const updated = await pool.query("select total::text, discount::text, revision, product_id, quantity from public.purchases join public.purchase_items on purchase_id = public.purchases.id where public.purchases.id=$1", [receipt.id]);
+    assert.deepEqual(updated.rows, [{total:"2.000",discount:"0.000",revision:1,product_id:ids.products[1],quantity:1}]);
+    await assert.rejects(() => as(admin, correct, payload), /ya cambió/);
+    await as(admin, "select public.cancel_purchase($1,$2)", [receipt.id,"Anulación sintética"]);
+    assert.deepEqual(await balances(), ["3.000", 20, 1]);
+    const stock = await pool.query("select stock from public.products where id=$1", [ids.products[1]]);
+    assert.equal(stock.rows[0].stock,20);
+    await assert.rejects(() => as(admin, correct, [receipt.id,1,"2",payload[3]]), /confirmadas del evento activo/);
+  });
   for (const [name, setup, selection, message] of [
-    [
-      "Saldo insuficiente",
-      () => seed({ balance: "1" }),
-      () => items(),
-      /Saldo insuficiente/,
-    ],
     [
       "Precio NA",
       async () => {
@@ -500,7 +531,7 @@ try {
   });
   await test("Producto no listado: errores revierten alta, auditoría y compra", async () => {
     await seed({ balance: "1" });
-    const id = randomUUID();
+    const [id, missingId] = [randomUUID(), randomUUID()].sort();
     const selection = [
       {
         product_id: id,
@@ -510,10 +541,11 @@ try {
         new_name: "Producto sintético",
         new_category: "Hogar",
       },
+      { product_id: missingId, quantity: 1, expected_price: "2" },
     ];
     await assert.rejects(
       () => buy(operators[0], ids.people[0], selection),
-      /Saldo insuficiente/,
+      /pendiente o no está disponible/,
     );
     assert.equal(
       (
@@ -637,11 +669,14 @@ try {
     assert.equal(r.filter((x) => x.status === "fulfilled").length, 2);
     assert.equal((await balances())[1], -1);
   });
-  await test("B: dos operadores compiten por últimas horas", async () => {
+  await test("B: dos compras concurrentes cobran las horas disponibles una sola vez", async () => {
     await seed({ balance: "2" });
-    const r = await Promise.allSettled([buy(operators[0]), buy(operators[1])]);
-    assert.equal(r.filter((x) => x.status === "fulfilled").length, 1);
-    assert.deepEqual(await balances(), ["0.000", 19, 1]);
+    const receipts = await Promise.all([buy(operators[0]), buy(operators[1])]);
+    assert.deepEqual(receipts.map((receipt) => receipt.discount).sort(), [
+      "0.000",
+      "2.000",
+    ]);
+    assert.deepEqual(await balances(), ["0.000", 18, 2]);
   });
   await test("C: cinco operadores simultáneos sin actualizaciones perdidas", async () => {
     await seed();
@@ -1146,7 +1181,16 @@ try {
     const before = (
       await pool.query("select count(*)::int n from public.audit_log")
     ).rows[0].n;
-    await assert.rejects(() => publicBuy(), /Saldo insuficiente/);
+    await assert.rejects(
+      () =>
+        openStore("confirm_purchase", {
+          p_participant: ids.people[0],
+          p_event: ids.event,
+          p_key: randomUUID(),
+          p_items: items(ids.products[0], 0),
+        }),
+      /cantidades deben ser enteras/,
+    );
     assert.deepEqual(await balances(), ["1.000", 20, 0]);
     assert.equal(
       (await pool.query("select count(*)::int n from public.audit_log")).rows[0]
