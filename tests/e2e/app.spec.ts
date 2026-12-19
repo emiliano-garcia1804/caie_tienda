@@ -106,9 +106,14 @@ function fixture() {
 }
 async function setup(
   page: Page,
-  options: { reject?: boolean; lostResponse?: boolean } = {},
+  options: { reject?: boolean; lostResponse?: boolean; dividedGroups?: boolean } = {},
 ) {
   const data = fixture();
+  if (options.dividedGroups) {
+    for (const group of ["Grandes 1", "Grandes 2", "Grandes 3"]) {
+      data.participants.push({ id: group, name: `Persona ${group}`, group_name: group, balance: "8", purchased: false });
+    }
+  }
   let first = true;
   await page.routeWebSocket(/supabase\.co/, (socket) => socket.close());
   await page.route(
@@ -315,6 +320,20 @@ test("Inicio, grupos, búsqueda sin acentos y filtros por Status", async ({
     fullPage: true,
   });
 });
+test("El padrón dividido muestra Grandes 1, 2 y 3 por separado", async ({ page }) => {
+  await setup(page, { dividedGroups: true });
+  await page.getByRole("link", { name: "Nueva compra" }).last().click();
+  for (const name of ["Grandes 1", "Grandes 2", "Grandes 3"]) {
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  }
+  for (const name of ["Grandes", "Medianos"]) {
+    await expect(page.getByRole("heading", { name, exact: true })).toHaveCount(0);
+  }
+  await page.getByRole("link", { name: /Grandes 2/ }).click();
+  await expect(page.getByRole("link", { name: /Persona Grandes 2/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Persona Grandes 1/ })).toHaveCount(0);
+});
+
 test("Carrito, cantidades, costo, confirmación, éxito, historial y siguiente participante", async ({
   page,
 }, info) => {
